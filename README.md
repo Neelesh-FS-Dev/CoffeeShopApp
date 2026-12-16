@@ -1,97 +1,109 @@
-This is a new [**React Native**](https://reactnative.dev) project, bootstrapped using [`@react-native-community/cli`](https://github.com/react-native-community/cli).
+# ☕ Coffee Shop App — Full Stack
 
-# Getting Started
+A complete coffee-shop ordering platform: a **React Native (CLI, TypeScript, no Expo)** mobile app for Customers, Staff/Baristas and Admins, backed by a **Node.js + Express + TypeScript** API with **PostgreSQL + Sequelize**, **Redis**, **Socket.io**, **JWT + OTP auth**, **Razorpay** payments, **Cloudinary** uploads, **FCM** push and **Nodemailer** email.
 
-> **Note**: Make sure you have completed the [Set Up Your Environment](https://reactnative.dev/docs/set-up-your-environment) guide before proceeding.
-
-## Step 1: Start Metro
-
-First, you will need to run **Metro**, the JavaScript build tool for React Native.
-
-To start the Metro dev server, run the following command from the root of your React Native project:
-
-```sh
-# Using npm
-npm start
-
-# OR using Yarn
-yarn start
+```
+CoffeeShopApp/
+├── backend/            # Node + Express + TS API
+│   └── src/
+│       ├── config/     # env, db (Sequelize), redis, logger
+│       ├── models/     # Sequelize models + associations
+│       ├── services/   # otp, token, payment, cloudinary, fcm, email, loyalty, coupon, pricing, queue, socket
+│       ├── middleware/  # auth, error, validate (zod), upload (multer), rateLimit
+│       ├── controllers/ # request handlers per domain
+│       ├── routes/     # express routers (mounted under /api)
+│       ├── sockets/    # Socket.io auth + rooms
+│       ├── cron/       # node-cron scheduled jobs
+│       └── seeders/    # seed.ts (demo data) + sync.ts
+└── src/                # React Native app
+    ├── api/            # axios client + typed endpoint wrappers
+    ├── store/          # Redux Toolkit (auth, cart)
+    ├── services/       # storage, socket, push
+    ├── components/     # shared UI kit
+    ├── navigation/     # role-based navigators
+    ├── screens/        # auth / customer / staff / admin
+    ├── theme/          # design tokens
+    ├── hooks/ utils/ types/
 ```
 
-## Step 2: Build and run your app
+---
 
-With Metro running, open a new terminal window/pane from the root of your React Native project, and use one of the following commands to build and run your Android or iOS app:
+## 1. Backend
 
-### Android
+### Prerequisites
+- Node 22+
+- PostgreSQL running locally (or a `DATABASE_URL`)
+- Redis running locally (optional in dev — features degrade gracefully)
 
-```sh
-# Using npm
-npm run android
-
-# OR using Yarn
-yarn android
+### Setup
+```bash
+cd backend
+cp .env.example .env          # fill in credentials (see below)
+npm install
+createdb coffeeshop           # or point DATABASE_URL at an existing db
+npm run seed                  # recreates schema + inserts demo data
+npm run dev                   # starts API on http://localhost:4000
 ```
 
-### iOS
+`npm run dev` syncs the schema automatically in development (`sequelize.sync({ alter: true })`). Use `npm run seed` once to load demo categories, products, tables, coupons and accounts.
 
-For iOS, remember to install CocoaPods dependencies (this only needs to be run on first clone or after updating native deps).
+### Demo accounts (created by the seeder)
+| Role | Login |
+|------|-------|
+| Admin | `admin@coffeeshop.com` / `admin123` |
+| Staff | `staff@coffeeshop.com` / `staff123` |
+| Customer | phone `+919999999999` — OTP is printed to the server console in dev (`OTP_DEV_MODE=true`) |
 
-The first time you create a new project, run the Ruby bundler to install CocoaPods itself:
+### Environment variables
+`PORT, DATABASE_URL, REDIS_URL, JWT_SECRET, JWT_REFRESH_SECRET, TWILIO_SID, TWILIO_AUTH_TOKEN, TWILIO_PHONE, RAZORPAY_KEY_ID, RAZORPAY_SECRET, CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, CLOUDINARY_SECRET, FIREBASE_SERVICE_ACCOUNT_JSON, SMTP_USER, SMTP_PASS, FRONTEND_URL` — see `backend/.env.example`.
 
-```sh
-bundle install
-```
+Every third-party integration **degrades gracefully** when its credentials are absent, so you can run the whole app locally with just Postgres:
+- OTP → printed to console + returned in the API response (`OTP_DEV_MODE`)
+- Razorpay → mock order/verify
+- Cloudinary → placeholder image URL
+- FCM / SMTP → logged instead of sent
 
-Then, and every time you update your native dependencies, run:
+### Key business logic
+- **Loyalty** — earn 1 pt / ₹10; 100 pts = ₹10; birthday 2× for 7 days; expire after 6 months of inactivity (cron). Staff never earn.
+- **Coupons** — `FLAT50` (₹50 off > ₹300), `SAVE10` (10% off max ₹100), `FREECOOKIE` (free item), `LOYALTY2X` (double points).
+- **Queue** — every active order gets a position; ETA = sum of `preparationTime` of orders ahead; recomputed and pushed over Socket.io on every change.
+- **Cron** — midnight (reset stats + expire coupons), Monday 09:00 (weekly loyalty email), every 15 min (booking reminders ~1h ahead), every 5 min (promote scheduled orders), daily 01:00 (expire inactive points).
 
-```sh
-bundle exec pod install
-```
+### Socket.io events
+`order:new` (→ staff/admin), `order:status_update` (→ customer + order room), `queue:update` (→ waiting customer / staff board), `table:occupied` (→ admin/staff). Clients authenticate with the JWT access token in `handshake.auth.token`.
 
-For more information, please visit [CocoaPods Getting Started guide](https://guides.cocoapods.org/using/getting-started.html).
+---
 
-```sh
-# Using npm
+## 2. Mobile app
+
+### Setup
+```bash
+# from repo root
+npm install
+# iOS only:
+cd ios && pod install && cd ..
+
+npm start                 # Metro
+npm run android           # or
 npm run ios
-
-# OR using Yarn
-yarn ios
 ```
 
-If everything is set up correctly, you should see your new app running in the Android Emulator, iOS Simulator, or your connected device.
+> Native modules used: `react-native-razorpay`, `@react-native-firebase/*`, `react-native-camera-kit` (QR), `react-native-vector-icons`, `react-native-svg`. These require the usual native linking / `pod install` and (for Firebase) `google-services.json` / `GoogleService-Info.plist`. Vector-icons fonts must be linked per platform.
 
-This is one way to run your app — you can also build it directly from Android Studio or Xcode.
+The app talks to the API at `http://10.0.2.2:4000/api` on Android emulators and `http://localhost:4000/api` on iOS simulators (see `src/config/index.ts`). Change this for a physical device or staging.
 
-## Step 3: Modify your app
+### Roles & navigation
+On login the app inspects the user's `role` and mounts the matching navigator:
+- **Customer** → bottom tabs (Home, Menu, Rewards, Orders, Profile) + stack (Product Detail, Cart, Checkout, Order Tracking, Table Booking, Notifications, Favourites, Address Book, Scan Table).
+- **Staff** → Live Orders Kanban, Order Detail, Menu Availability, Bookings, QR scanner.
+- **Admin** → tabs (Dashboard, Analytics, Menu Manager, More) + stack (Product/Category forms, Tables & QR, Coupons, Staff, Bookings, Shifts, Broadcast, All Orders).
 
-Now that you have successfully run the app, let's make changes!
+---
 
-Open `App.tsx` in your text editor of choice and make some changes. When you save, your app will automatically update and reflect these changes — this is powered by [Fast Refresh](https://reactnative.dev/docs/fast-refresh).
+## 3. Build order followed
+Backend (init → models → auth → products → orders/payments → sockets → loyalty/coupons → bookings → analytics → cron) then Mobile (init → auth → menu → cart/checkout → tracking → loyalty → booking → staff → admin → push). See the task list in the repo history.
 
-When you want to forcefully reload, for example to reset the state of your app, you can perform a full reload:
-
-- **Android**: Press the <kbd>R</kbd> key twice or select **"Reload"** from the **Dev Menu**, accessed via <kbd>Ctrl</kbd> + <kbd>M</kbd> (Windows/Linux) or <kbd>Cmd ⌘</kbd> + <kbd>M</kbd> (macOS).
-- **iOS**: Press <kbd>R</kbd> in iOS Simulator.
-
-## Congratulations! :tada:
-
-You've successfully run and modified your React Native App. :partying_face:
-
-### Now what?
-
-- If you want to add this new React Native code to an existing application, check out the [Integration guide](https://reactnative.dev/docs/integration-with-existing-apps).
-- If you're curious to learn more about React Native, check out the [docs](https://reactnative.dev/docs/getting-started).
-
-# Troubleshooting
-
-If you're having issues getting the above steps to work, see the [Troubleshooting](https://reactnative.dev/docs/troubleshooting) page.
-
-# Learn More
-
-To learn more about React Native, take a look at the following resources:
-
-- [React Native Website](https://reactnative.dev) - learn more about React Native.
-- [Getting Started](https://reactnative.dev/docs/environment-setup) - an **overview** of React Native and how setup your environment.
-- [Learn the Basics](https://reactnative.dev/docs/getting-started) - a **guided tour** of the React Native **basics**.
-- [Blog](https://reactnative.dev/blog) - read the latest official React Native **Blog** posts.
-- [`@facebook/react-native`](https://github.com/facebook/react-native) - the Open Source; GitHub **repository** for React Native.
+## 4. Notes / next steps
+- Replace `sequelize.sync` with proper migrations before production.
+- Add automated tests (the structure is test-friendly: services are pure, controllers are thin).
+- Wire real Firebase config files for push to function on device.
